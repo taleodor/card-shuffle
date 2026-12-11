@@ -16,22 +16,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Build And Push mafia-vue to ReARM Dev
-        uses: relizaio/rearm-docker-action@main
+        uses: relizaio/rearm-docker-action@7d6eb4703cca27b89d048203e06a34da7fa882a5 # v1.16.0
         with:
           registry_username: ${{ secrets.DOCKER_LOGIN }}
           registry_password: ${{ secrets.DOCKER_TOKEN }}
-          registry_host: registry.test.relizahub.com
-          image_namespace: registry.test.relizahub.com/a98e122c-3265-43da-b73d-ce21f49c397a-public
+          registry_host: registry.rearmhq.com
+          image_namespace: registry.rearmhq.com/card-shuffle-devops-demo
           image_name: mafia-vue
-          rearm_api_id: ${{ secrets.REARM_API_ID }}
-          rearm_api_key: ${{ secrets.REARM_API_KEY }}
-          rearm_api_url: https://dev.rearmhq.com
+          rearm_auth: github-oidc
+          rearm_api_url: https://psclaude.rearmhq.com
           path: mafia-vue
           enable_sbom: true
           source_code_sbom_type: npm
           create_component: 'true'
+          enable_public_cosign_sigstore: true
+          enable_codeql: true
+          codeql_language: javascript
+
   build-mafia-express:
-    if: github.ref == 'refs/heads/main'
     permissions:
       contents: read
       id-token: write
@@ -39,20 +41,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Build And Push mafia-express to ReARM Dev
-        uses: relizaio/rearm-docker-action@main
+        uses: relizaio/rearm-docker-action@7d6eb4703cca27b89d048203e06a34da7fa882a5 # v1.16.0
         with:
           registry_username: ${{ secrets.DOCKER_LOGIN }}
           registry_password: ${{ secrets.DOCKER_TOKEN }}
-          registry_host: registry.test.relizahub.com
-          image_namespace: registry.test.relizahub.com/a98e122c-3265-43da-b73d-ce21f49c397a-public
+          registry_host: registry.rearmhq.com
+          image_namespace: registry.rearmhq.com/card-shuffle-devops-demo
           image_name: mafia-express
-          rearm_api_id: ${{ secrets.REARM_API_ID }}
-          rearm_api_key: ${{ secrets.REARM_API_KEY }}
-          rearm_api_url: https://dev.rearmhq.com
+          rearm_auth: github-oidc
+          rearm_api_url: https://psclaude.rearmhq.com
           path: mafia-express
           enable_sbom: true
           source_code_sbom_type: npm
           create_component: 'true'
+          enable_public_cosign_sigstore: true
+          enable_codeql: true
+          codeql_language: javascript
+  
   build-mafia-helm:
     if: github.ref == 'refs/heads/main'
     permissions:
@@ -62,86 +67,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Build mafia Helm Chart and push to ReARM Dev
-        uses: relizaio/rearm-helm-action@main
+        uses: relizaio/rearm-helm-action@b21fb57f7ee6ffe89ad1744ee81bb33ae43b9c4e # v1.13.0
         with:
           registry_username: ${{ secrets.DOCKER_LOGIN }}
           registry_password: ${{ secrets.DOCKER_TOKEN }}
-          registry_host: registry.test.relizahub.com/a98e122c-3265-43da-b73d-ce21f49c397a-public
+          registry_host: registry.rearmhq.com/card-shuffle-devops-demo
           helm_chart_name: mafia
-          rearm_api_id: ${{ secrets.REARM_API_ID }}
-          rearm_api_key: ${{ secrets.REARM_API_KEY }}
-          rearm_api_url: https://dev.rearmhq.com
+          rearm_auth: github-oidc
+          rearm_api_url: https://psclaude.rearmhq.com
           enable_sbom: true
           path: mafia-helm
           create_component: 'true'
           limit_to_branches: main
-  submit-mafia-test-harness:
-    if: github.ref == 'refs/heads/main'
-    permissions:
-      contents: read
-      id-token: write
-    name: Submit mafia-test-harness Metadata
-    runs-on: ubuntu-latest
-    # Serialize to avoid two parallel push+pull_request invocations both calling
-    # getversion --createcomponent and racing into duplicate components.
-    concurrency:
-      group: submit-mafia-test-harness-${{ github.ref }}
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          fetch-depth: 0
-
-      - name: Setup ReARM CLI
-        uses: relizaio/rearm-actions/setup-cli@b243664866fed080d03837b299cdcd796e7e2218
-
-      - name: Initialize ReARM Release
-        id: init
-        uses: relizaio/rearm-actions/initialize@b243664866fed080d03837b299cdcd796e7e2218
-        with:
-          rearm_api_key: ${{ secrets.REARM_API_KEY }}
-          rearm_api_id: ${{ secrets.REARM_API_ID }}
-          rearm_api_url: https://dev.rearmhq.com
-          repo_path: test-harness
-          create_component: 'true'
-          # Pin to one of the two duplicates created during initial setup races
-          # so syncbranches/getversion don't error out on the ambiguity.
-          component: 4f7f632e-ff27-4f49-a8f0-b906359619a5
-
-      - name: Generate npm SBOM
-        if: steps.init.outputs.do_build == 'true'
-        working-directory: test-harness
-        run: |
-          npm install --global @cyclonedx/cyclonedx-npm@4.2.1 --ignore-scripts
-          npm ci --ignore-scripts
-          cyclonedx-npm --flatten-components > fs.cdx.bom.json
-          du -h fs.cdx.bom.json
-
-      - name: Submit release metadata to ReARM
-        if: steps.init.outputs.do_build == 'true'
-        working-directory: test-harness
-        env:
-          REARM_API_ID: ${{ secrets.REARM_API_ID }}
-          REARM_API_KEY: ${{ secrets.REARM_API_KEY }}
-        run: |
-          set -e
-          rearm_branch_name="${{ github.head_ref || github.ref_name }}"
-          scearts='[{"bomFormat":"CYCLONEDX","type":"BOM","filePath":"./fs.cdx.bom.json"}]'
-          rearm addrelease \
-            --apikeyid "$REARM_API_ID" \
-            --apikey "$REARM_API_KEY" \
-            -u https://dev.rearmhq.com \
-            -b "$rearm_branch_name" \
-            -v "${{ steps.init.outputs.full_version }}" \
-            --lifecycle ASSEMBLED \
-            --component 4f7f632e-ff27-4f49-a8f0-b906359619a5 \
-            --vcstype git \
-            --vcsuri "${{ github.server_url }}/${{ github.repository }}" \
-            --repo-path test-harness \
-            --commit "${{ steps.init.outputs.sce_commit }}" \
-            --commitmessage "${{ steps.init.outputs.sce_commit_message }}" \
-            --date "${{ steps.init.outputs.sce_commit_date }}" \
-            --commits "${{ steps.init.outputs.commit_list }}" \
-            --datestart "${{ steps.init.outputs.build_start }}" \
-            --dateend "$(date -Iseconds)" \
-            --scearts "$scearts"
+          enable_public_cosign_sigstore: true
